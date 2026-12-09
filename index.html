@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>3D Модель Атома</title>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  body {
+    margin: 0; overflow: hidden; width: 100vw; height: 100vh;
+    background: radial-gradient(circle at center, #0f172a 0%, #060913 100%);
+    font-family: system-ui, -apple-system, sans-serif; color: #f8fafc;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .hud { position: absolute; top: 20px; left: 24px; pointer-events: none; }
+  .hud h1 { margin: 0; font-size: 20px; color: #38bdf8; }
+  .hud p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+  .panel {
+    position: absolute; top: 20px; right: 20px; width: 270px;
+    background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px;
+    padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+  }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button {
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #fff; padding: 9px; border-radius: 10px; font-size: 13px; cursor: pointer;
+    transition: 0.2s;
+  }
+  button:hover { background: rgba(255, 255, 255, 0.16); }
+  button.primary { background: #38bdf8; color: #050505; border: none; font-weight: 600; }
+  button.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
+  .row { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #94a3b8; }
+  .row-top { display: flex; justify-content: space-between; }
+  .row-top b { color: #38bdf8; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .stats {
+    border-top: 1px solid rgba(255, 255, 255, 0.14); padding-top: 10px;
+    font-size: 12px; color: #94a3b8; display: flex; justify-content: space-between;
+  }
+  .stats b { color: #fff; }
+</style>
+</head>
+<body>
+
+<div class="hud">
+  <h1>3D Модель Атома</h1>
+  <p>ЛКМ — вращение • Колесико — зум</p>
+</div>
+
+<div class="panel" id="panel">
+  <div class="grid">
+    <button id="bPause" class="primary">⏸ Пауза</button>
+    <button id="bReset">🔄 Сброс</button>
+  </div>
+  <div class="grid">
+    <button id="bBoost">⚡ Импульс +</button>
+    <button id="bBrake">🧲 Тормоз -</button>
+  </div>
+  <div class="grid">
+    <button id="bGrid" class="active">🌐 Сетка</button>
+    <button id="bTrail" class="active">✨ След</button>
+  </div>
+  <div class="row">
+    <div class="row-top"><span>Сила притяжения</span><b id="vCharge">150</b></div>
+    <input type="range" id="sCharge" min="50" max="400" value="150">
+  </div>
+  <div class="row">
+    <div class="row-top"><span>Скорость времени</span><b id="vSpeed">1.0x</b></div>
+    <input type="range" id="sSpeed" min="0.1" max="3.0" step="0.1" value="1.0">
+  </div>
+  <div class="row">
+    <div class="row-top"><span>Длина шлейфа</span><b id="vTrail">350</b></div>
+    <input type="range" id="sTrail" min="50" max="800" step="50" value="350">
+  </div>
+  <div class="stats">
+    <span>Дистанция: <b id="stDist">0.0</b></span>
+    <span>Скорость e⁻: <b id="stVel">0.0</b></span>
+  </div>
+</div>
+
+<canvas id="c"></canvas>
+
+<script>
+const c = document.getElementById('c'), ctx = c.getContext('2d');
+let W = c.width = innerWidth, H = c.height = innerHeight;
+onresize = () => { W = c.width = innerWidth; H = c.height = innerHeight; };
+
+const stars = Array.from({length: 140}, () => ({
+  x: (Math.random()-.5)*160, y: (Math.random()-.5)*160, z: (Math.random()-.5)*160,
+  s: Math.random()*1.5+.5, a: Math.random()*.6+.2
+}));
+
+let paused = false, grid = true, trail = true, K = 150, tScale = 1, maxTrail = 350;
+let angX = 0.35, angY = 0.6, zoom = 19, drag = false, lx = 0, ly = 0;
+
+const panel = document.getElementById('panel');
+panel.onmousedown = panel.onwheel = e => e.stopPropagation();
+c.onmousedown = e => { drag = true; lx = e.clientX; ly = e.clientY; };
+onmouseup = () => drag = false;
+onmousemove = e => {
+  if (!drag) return;
+  angY += (e.clientX - lx) * 0.007; angX += (e.clientY - ly) * 0.007;
+  lx = e.clientX; ly = e.clientY;
+};
+c.onwheel = e => zoom = Math.max(6, Math.min(55, zoom - e.deltaY * 0.012));
+
+let p, e;
+function reset() {
+  p = { x:0, y:0, z:0, vx:0, vy:0, vz:0, m:1836, r:1.6, c1:'#ffedd5', c2:'#f43f5e', g:'rgba(244,63,94,.45)' };
+  e = { x:0, y:8, z:12, vx:3.3, vy:-.5, vz:.4, m:1, r:.55, c1:'#e0f2fe', c2:'#38bdf8', g:'rgba(56,189,248,.6)', tr:[] };
+}
+reset();
+
+const $ = id => document.getElementById(id);
+$('bPause').onclick = function() {
+  paused = !paused; this.textContent = paused ? '▶ Пуск' : '⏸ Пауза';
+  this.classList.toggle('primary', !paused);
+};
+$('bReset').onclick = () => { reset(); angX = 0.35; angY = 0.6; zoom = 19; };
+$('bBoost').onclick = () => { e.vx *= 1.15; e.vy *= 1.15; e.vz *= 1.15; };
+$('bBrake').onclick = () => { e.vx *= 0.85; e.vy *= 0.85; e.vz *= 0.85; };
+$('bGrid').onclick = function() { grid = !grid; this.classList.toggle('active', grid); };
+$('bTrail').onclick = function() { trail = !trail; this.classList.toggle('active', trail); };
+$('sCharge').oninput = ev => { K = +ev.target.value; $('vCharge').textContent = K; };
+$('sSpeed').oninput = ev => { tScale = +ev.target.value; $('vSpeed').textContent = tScale.toFixed(1) + 'x'; };
+$('sTrail').oninput = ev => { maxTrail = +ev.target.value; $('vTrail').textContent = maxTrail; };
+
+function proj(x, y, z) {
+  const cy = Math.cos(angY), sy = Math.sin(angY), cx = Math.cos(angX), sx = Math.sin(angX);
+  const x1 = x * cy - z * sy, z1 = z * cy + x * sy;
+  const y2 = y * cx - z1 * sx, z2 = z1 * cx + y * sx;
+  const d = 42 + z2;
+  if (d <= 0.5) return null;
+  const sc = (42 / d) * zoom;
+  return { x: W/2 + x1*sc, y: H/2 + y2*sc, sc, z: z2 };
+}
+
+function sphere(o, pr) {
+  if (!pr) return;
+  const r = Math.max(3, o.r * pr.sc);
+  const aura = ctx.createRadialGradient(pr.x, pr.y, r*.5, pr.x, pr.y, r*3.2);
+  aura.addColorStop(0, o.g); aura.addColorStop(1, 'transparent');
+  ctx.fillStyle = aura; ctx.beginPath(); ctx.arc(pr.x, pr.y, r*3.2, 0, 6.29); ctx.fill();
+
+  const core = ctx.createRadialGradient(pr.x - r*.3, pr.y - r*.3, r*.05, pr.x, pr.y, r);
+  core.addColorStop(0, o.c1); core.addColorStop(.5, o.c2); core.addColorStop(1, '#090d16');
+  ctx.fillStyle = core; ctx.beginPath(); ctx.arc(pr.x, pr.y, r, 0, 6.29); ctx.fill();
+}
+
+function loop() {
+  ctx.clearRect(0, 0, W, H);
+  if (!paused) {
+    const dt = (0.02 * tScale) / 4;
+    let dist = 0;
+    for (let s = 0; s < 4; s++) {
+      const dx = p.x - e.x, dy = p.y - e.y, dz = p.z - e.z;
+      const d2 = dx*dx + dy*dy + dz*dz; dist = Math.sqrt(d2);
+      if (dist > p.r + e.r) {
+        const f = K / d2, fx = f*(dx/dist), fy = f*(dy/dist), fz = f*(dz/dist);
+        e.vx += (fx/e.m)*dt; e.vy += (fy/e.m)*dt; e.vz += (fz/e.m)*dt;
+        p.vx -= (fx/p.m)*dt; p.vy -= (fy/p.m)*dt; p.vz -= (fz/p.m)*dt;
+      }
+      e.x += e.vx*dt; e.y += e.vy*dt; e.z += e.vz*dt;
+      p.x += p.vx*dt; p.y += p.vy*dt; p.z += p.vz*dt;
+    }
+    e.tr.push({x: e.x, y: e.y, z: e.z});
+    while (e.tr.length > maxTrail) e.tr.shift();
+    $('stDist').textContent = dist.toFixed(1) + ' пм';
+    $('stVel').textContent = Math.hypot(e.vx, e.vy, e.vz).toFixed(2);
+  }
+
+  stars.forEach(st => {
+    const pr = proj(st.x, st.y, st.z);
+    if (pr) { ctx.fillStyle = `rgba(255,255,255,${st.a})`; ctx.beginPath(); ctx.arc(pr.x, pr.y, st.s, 0, 6.29); ctx.fill(); }
+  });
+
+  if (grid) {
+    ctx.lineWidth = 1;
+    for (let i = -20; i <= 20; i += 4) {
+      ctx.strokeStyle = i === 0 ? 'rgba(56,189,248,.25)' : 'rgba(148,163,184,.08)';
+      const a = proj(i,0,-20), b = proj(i,0,20), c1 = proj(-20,0,i), d1 = proj(20,0,i);
+      if (a && b) { ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke(); }
+      if (c1 && d1) { ctx.beginPath(); ctx.moveTo(c1.x,c1.y); ctx.lineTo(d1.x,d1.y); ctx.stroke(); }
+    }
+  }
+
+  if (trail && e.tr.length > 1) {
+    for (let i = 1; i < e.tr.length; i++) {
+      const p1 = proj(e.tr[i-1].x, e.tr[i-1].y, e.tr[i-1].z), p2 = proj(e.tr[i].x, e.tr[i].y, e.tr[i].z);
+      if (p1 && p2) {
+        const k = i / e.tr.length;
+        ctx.strokeStyle = `rgba(56,189,248,${k*.75})`; ctx.lineWidth = Math.max(1, k*2.5);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+    }
+  }
+
+  const list = [{o: p, pr: proj(p.x,p.y,p.z)}, {o: e, pr: proj(e.x,e.y,e.z)}].filter(x => x.pr);
+  list.sort((a, b) => b.pr.z - a.pr.z).forEach(x => sphere(x.o, x.pr));
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
